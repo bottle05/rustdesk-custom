@@ -143,6 +143,7 @@ jobs:
         with:
           toolchain: ${{ env.MAC_RUST_VERSION }}
           targets: aarch64-apple-darwin
+          components: rustfmt
 
       - name: Install flutter-rust-bridge codegen tools
         # 与官方 bridge.yml 同版本; 内联生成 bridge, 免去跨 workflow 传 artifact
