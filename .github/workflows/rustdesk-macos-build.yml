@@ -54,7 +54,7 @@ env:
 jobs:
   build-macos:
     name: macOS arm64 (macos-14)
-    runs-on: macos-14
+    runs-on: macos-15
     # x86_64 扩展位 (官方矩阵另含 x86_64-apple-darwin @macos-26-intel):
     #   加 matrix 条目 {os: macos-26-intel, target: x86_64-apple-darwin, flutter: "3.24.5"},
     #   并按官方 x86_64 段调整: 不用 3.44 补丁, 加 dropdown 补丁 + binding workaround,
