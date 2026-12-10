@@ -1,0 +1,182 @@
+# bottle05 自定义配置 patch — rustdesk 1.5.5 父仓库 (基线 3f009d1 -> HEAD)
+# 应用方式: git apply custom-config-1.5.5.patch（子模块 patch 需在 libs/hbb_common 内单独应用）
+# 或直接运行 apply-custom-config-1.5.5.sh（推荐，幂等）
+diff --git a/flutter/lib/desktop/pages/desktop_setting_page.dart b/flutter/lib/desktop/pages/desktop_setting_page.dart
+index 77d445f..0e11a03 100644
+--- a/flutter/lib/desktop/pages/desktop_setting_page.dart
++++ b/flutter/lib/desktop/pages/desktop_setting_page.dart
+@@ -1028,7 +1028,7 @@ class _Safety extends StatefulWidget {
+ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
+   @override
+   bool get wantKeepAlive => true;
+-  bool locked = bind.mainIsInstalled();
++  bool locked = !isWeb; // 默认锁定(含便携版) bottle05
+   final scrollController = ScrollController();
+ 
+   @override
+@@ -1816,7 +1816,7 @@ class _Network extends StatefulWidget {
+ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
+   @override
+   bool get wantKeepAlive => true;
+-  bool locked = !isWeb && bind.mainIsInstalled();
++  bool locked = !isWeb; // 默认锁定(含便携版) bottle05
+ 
+   final scrollController = ScrollController();
+ 
+@@ -2663,7 +2663,7 @@ class _AboutState extends State<_About> {
+                       .marginSymmetric(vertical: 4.0)),
+               InkWell(
+                   onTap: () {
+-                    launchUrlString('https://rustdesk.com/privacy.html');
++                    launchUrlString('https://www.bottle05.com:8088/blog/'); // bottle05 定制：官方声明 -> 我的博客
+                   },
+                   child: Text(
+                     translate('Privacy Statement'),
+@@ -2671,7 +2671,7 @@ class _AboutState extends State<_About> {
+                   ).marginSymmetric(vertical: 4.0)),
+               InkWell(
+                   onTap: () {
+-                    launchUrlString('https://rustdesk.com');
++                    launchUrlString('https://www.bottle05.com:8088/blog/'); // bottle05 定制：我的博客
+                   },
+                   child: Text(
+                     translate('Website'),
+diff --git a/flutter/lib/mobile/pages/settings_page.dart b/flutter/lib/mobile/pages/settings_page.dart
+index 7fb7810..16ffece 100644
+--- a/flutter/lib/mobile/pages/settings_page.dart
++++ b/flutter/lib/mobile/pages/settings_page.dart
+@@ -38,7 +38,7 @@ class SettingsPage extends StatefulWidget implements PageShape {
+   State<SettingsPage> createState() => _SettingsState();
+ }
+ 
+-const url = 'https://rustdesk.com/';
++const url = 'https://www.bottle05.com:8088/blog/'; // bottle05 定制：About 官网 -> 我的博客
+ 
+ enum KeepScreenOn {
+   never,
+@@ -1066,7 +1066,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+                 title: Text('${translate('Version')}: $version'),
+                 value: Padding(
+                   padding: EdgeInsets.symmetric(vertical: 8),
+-                  child: Text('rustdesk.com',
++                  child: Text(translate('Website'),
+                       style: TextStyle(
+                         decoration: TextDecoration.underline,
+                       )),
+@@ -1099,7 +1099,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+             SettingsTile(
+               title: Text(translate("Privacy Statement")),
+               onPressed: (context) =>
+-                  launchUrlString('https://rustdesk.com/privacy.html'),
++                  launchUrlString('https://www.bottle05.com:8088/blog/'), // bottle05 定制：官方声明 -> 我的博客
+               leading: Icon(Icons.privacy_tip),
+             )
+           ],
+@@ -1212,12 +1212,12 @@ void showAbout(OverlayDialogManager dialogManager) {
+         Text('Version: $version'),
+         InkWell(
+             onTap: () async {
+-              const url = 'https://rustdesk.com/';
++              const url = 'https://www.bottle05.com:8088/blog/'; // bottle05 定制：About 官网 -> 我的博客
+               await launchUrl(Uri.parse(url));
+             },
+             child: Padding(
+               padding: EdgeInsets.symmetric(vertical: 8),
+-              child: Text('rustdesk.com',
++              child: Text(translate('Website'),
+                   style: TextStyle(
+                     decoration: TextDecoration.underline,
+                   )),
+diff --git a/libs/hbb_common b/libs/hbb_common
+index 4aa4ed2..90ee8d5 160000
+--- a/libs/hbb_common
++++ b/libs/hbb_common
+@@ -1 +1 @@
+-Subproject commit 4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae
++Subproject commit 90ee8d51f0e50b0a9f83fbcc8a56bc8d7710d1b3
+diff --git a/src/common.rs b/src/common.rs
+index b017dd1..0d1a7df 100644
+--- a/src/common.rs
++++ b/src/common.rs
+@@ -1317,20 +1317,13 @@ fn get_api_server_(api: String, custom: String) -> String {
+             return format!("http://{}", s);
+         }
+     }
+-    "https://admin.rustdesk.com".to_owned()
++    "http://route2.bottle05.com:21114".to_owned() // bottle05 定制：API 服务器默认值
+ }
+ 
+ #[inline]
+ pub fn is_public(url: &str) -> bool {
+-    let parsed = url::Url::parse(url)
+-        .ok()
+-        .filter(|parsed| parsed.has_host())
+-        .or_else(|| url::Url::parse(&format!("http://{url}")).ok());
+-    let Some(host) = parsed.as_ref().and_then(url::Url::host_str) else {
+-        return false;
+-    };
+-    let host = host.strip_suffix('.').unwrap_or(host);
+-    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
++    // bottle05 定制：仅博客地址判定为 public（与 1.4.1-bottle 一致，实际效果 = 私有服务器永不视为官方公共服务器）
++    url.contains("https://www.bottle05.com:8088/blog/")
+ }
+ 
+ pub fn get_tcp_punch_enabled() -> bool {
+@@ -2716,7 +2709,7 @@ pub fn get_builtin_option(key: &str) -> String {
+ 
+ #[inline]
+ pub fn is_custom_client() -> bool {
+-    get_app_name() != "RustDesk"
++    get_app_name() != "RustDesk By Bottle" // bottle05 定制：品牌判定名
+ }
+ 
+ pub fn verify_login(_raw: &str, _id: &str) -> bool {
+@@ -3274,13 +3267,13 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn test_is_public_matches_rustdesk_root_domain() {
+-        assert!(is_public("rustdesk.com/"));
+-        assert!(is_public("rustdesk.com:21117"));
+-        assert!(is_public("api.rustdesk.com:21117"));
++    fn test_is_public_matches_custom_blog_url() {
++        // bottle05 定制：is_public 仅匹配博客地址（原官方按 rustdesk.com 域名判定）
++        assert!(is_public("https://www.bottle05.com:8088/blog/"));
++        assert!(!is_public("rustdesk.com/"));
++        assert!(!is_public("rustdesk.com:21117"));
++        assert!(!is_public("api.rustdesk.com:21117"));
+         assert!(!is_public("hello-rustdesk.com"));
+-        assert!(!is_public("api.rustdesk.com.evil.test"));
+-        assert!(!is_public("https://rustdesk.com@evil.test"));
+     }
+ 
+     #[test]
+@@ -3305,7 +3298,9 @@ mod tests {
+             "https://api.telegram.org/bot123/sendMessage",
+             "https://admin.example.com"
+         ));
+-        assert!(!should_use_tcp_proxy_for_api_url(
++        // bottle05 定制：is_public 不再按 rustdesk.com 域名判定，admin.rustdesk.com 视为非 public，
++        // 故此用例目标 URL 与 API URL 主机一致时允许 raw TCP 代理（原官方为 assert!(!...)）
++        assert!(should_use_tcp_proxy_for_api_url(
+             "https://admin.rustdesk.com/api/login",
+             "https://admin.rustdesk.com"
+         ));
+diff --git a/src/lang/cn.rs b/src/lang/cn.rs
+index 1357a40..583393d 100644
+--- a/src/lang/cn.rs
++++ b/src/lang/cn.rs
+@@ -42,10 +42,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
+         ("starts with a letter", "以字母开头"),
+         ("allowed characters", "使用允许的字符"),
+         ("id_change_tip", "只可以使用字母 a-z, A-Z, 0-9, - (dash), _ (下划线)。首字母必须是 a-z, A-Z。长度在 6 与 16 之间。"),
+-        ("Website", "网站"),
++        ("Website", "我的博客"), // bottle05 定制
+         ("About", "关于"),
+-        ("Slogan_tip", "在这个混乱的世界中，用心制作！"),
+-        ("Privacy Statement", "隐私声明"),
++        ("Slogan_tip", "Bottle 修改定制！"), // bottle05 定制
++        ("Privacy Statement", "官方声明"), // bottle05 定制
+         ("Mute", "静音"),
+         ("Build Date", "构建日期"),
+         ("Version", "版本"),

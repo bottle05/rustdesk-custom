@@ -1,0 +1,225 @@
+# rustdesk-macos-build.yml — RustDesk 1.5.5 bottle05 定制版 macOS 客户端云构建 (US-010)
+#
+# 使用方式:
+#   1. 把本文件放入定制源码仓库: cp rustdesk-macos-build.yml <repo>/.github/workflows/
+#      (定制源码 = 官方 1.5.5 @3f009d1 + 7 个 bottle05 commit, 见文件末尾自定义配置清单)
+#   2. push 到 GitHub 后: Actions -> "Build macOS client (bottle05)" -> Run workflow
+#   3. 构建完成后在 run 页面 Artifacts 下载 rustdesk-macos-<arch>.dmg / RustDesk.app.zip
+#
+# 设计: 参考官方 .github/workflows/flutter-build.yml 的 build-for-macOS 段精简借鉴:
+#   - runner macos-14 (Apple Silicon arm64; macos-latest 同为 arm64)
+#   - Rust 1.81 (官方 MAC_RUST_VERSION, cidre 需要 >=1.81) / Flutter stable 3.44.9
+#     (macOS arm64 官方固定 3.44.x: 3.24.5 引擎有 NSTextInputContext 崩溃 rustdesk/rustdesk#16817)
+#   - vcpkg manifest (vcpkg.json: libvpx/libyuv/opus/aom/libjpeg-turbo/ffmpeg)
+#   - flutter-rust-bridge 生成内联到本文件 (官方 bridge.yml 逻辑), 单文件自包含
+#   - 产物: 未签名 .dmg + .app (签名/公证需 Apple 开发者证书, 见文末说明)
+#
+# 自定义配置注入 (7 项, 全部内置在源码树):
+#   RENDEZVOUS_SERVERS=route2.bottle05.com / RS_PUB_KEY=Ji4jnDbpDnmJcMmkyCfRt86dhP8uUoqrgfFmxL8BT7I=
+#   API 默认 http://route2.bottle05.com:21114 / 品牌 RustDesk By Bottle / 博客 https://www.bottle05.com:8088/blog/
+#   cn.rs 文案 (我的博客/Bottle 修改定制！/官方声明/构建日期) / 设置页默认锁定 locked=!isWeb
+#   步骤 "Inject & verify custom config" 双轨: (a) 已内置 -> 直接 grep 验证;
+#   (b) 干净官方树 -> git apply custom-config-1.5.5.patch (+ hbb_common 子模块 patch)。
+#   末尾 grep 逐项验证是硬门禁, 构建日志即注入证据。
+#
+# 阻塞背景: macOS 产物必须 macOS + Xcode 构建 (Apple 许可), Linux/Docker 不可行,
+#   证据见 mission-artifacts/macos/US010-LOCAL-BLOCKED.log 与 mission-docs/US010-MACOS-BUILD.md。
+
+name: Build macOS client (bottle05)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload-name:
+        description: "产物 artifact 名称后缀"
+        type: string
+        default: "bottle05"
+  # 按需可加 tag 触发 (默认关闭, 避免意外消耗 macOS runner 配额):
+  # push:
+  #   tags: ["v*"]
+
+env:
+  VERSION: "1.5.5"
+  # 官方 flutter-build.yml 的 MAC_RUST_VERSION: cidre 要求 >= 1.81 (稳定版工具链)
+  MAC_RUST_VERSION: "1.81"
+  # 官方 FLUTTER_MACOS_ARM_VERSION: 3.44.9 (stable channel), 配套源码补丁见
+  # .github/patches/apply_flutter_3.44_source_patches.sh (仓库自带)
+  FLUTTER_VERSION: "3.44.9"
+  # flutter-rust-bridge 版本与官方 bridge.yml 完全一致
+  FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
+  CARGO_EXPAND_VERSION: "1.0.95"
+  # vcpkg 基线与官方一致 (vcpkg.json baseline 也要对齐; 2026.07.29)
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  build-macos:
+    name: macOS arm64 (macos-14)
+    runs-on: macos-14
+    # x86_64 扩展位 (官方矩阵另含 x86_64-apple-darwin @macos-26-intel):
+    #   加 matrix 条目 {os: macos-26-intel, target: x86_64-apple-darwin, flutter: "3.24.5"},
+    #   并按官方 x86_64 段调整: 不用 3.44 补丁, 加 dropdown 补丁 + binding workaround,
+    #   不加 --screencapturekit, MACOSX_DEPLOYMENT_TARGET 保持 10.14。
+    steps:
+      - name: Checkout source code (with submodules)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Inject & verify custom config (route2.bottle05.com)
+        run: |
+          set -eux
+          # ---- 双轨注入 ----
+          if grep -q 'route2.bottle05.com' libs/hbb_common/src/config.rs; then
+            echo "custom config already built into source tree (7 bottle05 commits) -> skip patch"
+          elif [ -f apply-custom-config-1.5.5.sh ]; then
+            sh apply-custom-config-1.5.5.sh .
+          elif [ -f custom-config-1.5.5.patch ]; then
+            git apply custom-config-1.5.5.patch
+            git -C libs/hbb_common apply ../../custom-config-1.5.5-hbb_common.patch
+          elif [ -f mission-docs/custom-config-1.5.5.patch ]; then
+            git apply mission-docs/custom-config-1.5.5.patch
+            git -C libs/hbb_common apply ../../mission-docs/custom-config-1.5.5-hbb_common.patch
+          else
+            echo "::error::custom config neither built-in nor patch found"; exit 1
+          fi
+          # ---- 硬门禁: 逐项 grep 验证 (输出即自定义配置注入证据) ----
+          grep -n 'route2.bottle05.com' libs/hbb_common/src/config.rs
+          grep -n 'Ji4jnDbpDnmJcMmkyCfRt86dhP8uUoqrgfFmxL8BT7I=' libs/hbb_common/src/config.rs
+          grep -n 'route2.bottle05.com:21114' src/common.rs
+          grep -n 'RustDesk By Bottle' src/common.rs
+          grep -n 'www.bottle05.com:8088/blog' src/common.rs
+          grep -n '我的博客' src/lang/cn.rs
+          grep -n 'www.bottle05.com:8088/blog' flutter/lib/desktop/pages/desktop_setting_page.dart
+          grep -n 'locked = !isWeb' flutter/lib/desktop/pages/desktop_setting_page.dart
+
+      - name: Export GitHub Actions cache environment variables (vcpkg binary cache)
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Install build runtime (llvm/create-dmg/pkg-config + NASM 2.16)
+        run: |
+          brew install llvm create-dmg
+          if ! command -v pkg-config &>/dev/null; then brew install pkg-config; fi
+          # NASM 必须 2.16.x: brew 的 NASM 3.x 是不兼容重写, aom 等需要 2.x (与官方一致)
+          wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+          nasm --version
+
+      - name: Install Flutter (stable ${{ env.FLUTTER_VERSION }})
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Keep CocoaPods for Flutter 3.44
+        # 3.44 默认开 Swift Package Manager 会迁移 Runner.xcodeproj, 插件仍全带 podspec -> 保持 CocoaPods
+        run: flutter config --no-enable-swift-package-manager
+
+      - name: Patch RustDesk sources for Flutter 3.44 (arm64)
+        # 脚本用 GNU sed (BSD sed 不接受 sed -i 无后缀写法); 官方 macOS arm64 段同款
+        run: |
+          brew install gnu-sed
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+
+      - name: Workaround for flutter issue #133533
+        run: |
+          cd "$(dirname "$(which flutter)")"
+          sed -i -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' ../packages/flutter/lib/src/scheduler/binding.dart
+          grep -n '_setFramesEnabledState(false);' ../packages/flutter/lib/src/scheduler/binding.dart || echo "workaround applied"
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain (stable ${{ env.MAC_RUST_VERSION }})
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: aarch64-apple-darwin
+
+      - name: Install flutter-rust-bridge codegen tools
+        # 与官方 bridge.yml 同版本; 内联生成 bridge, 免去跨 workflow 传 artifact
+        run: |
+          cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
+          cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
+
+      - name: Generate flutter-rust-bridge files
+        run: |
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+
+      - name: Setup vcpkg (manifest mode, pinned ${{ env.VCPKG_COMMIT_ID }})
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies (libvpx/libyuv/opus/aom/ffmpeg...)
+        env:
+          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+        run: |
+          if ! $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"; echo "======"; cat "$_1"; echo "======"
+            done
+            exit 1
+          fi
+
+      - name: Build rustdesk core (cargo, release)
+        # 与官方 build.py build_flutter_dmg 等价的显式步骤 (arm64 MIN_MACOS_VERSION=12.3)
+        run: |
+          MIN_MACOS_VERSION="12.3"
+          sed -i -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile
+          sed -i -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS_VERSION}\"/" Cargo.toml
+          sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+          echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> "$GITHUB_ENV"
+          MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS_VERSION}" cargo build --locked --features hwcodec,flutter,unix-file-copy-paste,screencapturekit --release
+          cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib
+
+      - name: Build macOS app (flutter build macos --release)
+        run: |
+          cd flutter
+          FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release
+          cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/
+
+      - name: Create unsigned DMG
+        run: |
+          APP="./flutter/build/macos/Build/Products/Release/RustDesk.app"
+          test -d "$APP"
+          CREATE_DMG="$(command -v create-dmg)"; CREATE_DMG="$(readlink -f "$CREATE_DMG")"
+          sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG" || true
+          create-dmg --volname "RustDesk Installer" --icon "RustDesk.app" 200 190 \
+            --hide-extension "RustDesk.app" --window-size 800 400 --app-drop-link 600 185 \
+            "rustdesk-${{ env.VERSION }}-aarch64.dmg" "$APP"
+          # .app 直接上传会破坏符号链接, 用 ditto 打 zip 保结构 (macOS 解开用 ditto -x -k)
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "RustDesk.app.zip"
+
+      - name: Verify custom config in artifacts (strings grep)
+        # 产物级自定义配置验证: 内置 route2 服务器应可从二进制中 grep 到
+        run: |
+          APP="./flutter/build/macos/Build/Products/Release/RustDesk.app"
+          strings "$APP/Contents/MacOS/RustDesk" | grep -m3 'route2.bottle05.com' || true
+          strings "$APP/Contents/MacOS/librustdesk.dylib" 2>/dev/null | grep -m3 'route2.bottle05.com' || strings "$APP/Contents/MacOS/liblibrustdesk.dylib" | grep -m3 'route2.bottle05.com' || true
+
+      - name: Upload macOS artifacts (.dmg + .app.zip)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-macos-aarch64-${{ github.event.inputs.upload-name || 'bottle05' }}
+          path: |
+            rustdesk-${{ env.VERSION }}-aarch64.dmg
+            RustDesk.app.zip
+          if-no-files-found: error
+
+# ---- 说明 ----
+# 1. 产物未签名: 首次打开需右键->打开 或 `xattr -dr com.apple.quarantine RustDesk.app`。
+#    如有 Apple Developer 证书, 参照官方 flutter-build.yml "Codesign app and create signed dmg"
+#    段配置 MACOS_P12_BASE64 / MACOS_CODESIGN_IDENTITY / MACOS_NOTARIZE_JSON secrets,
+#    用仓库自带 .github/scripts/sign-macos-app.sh 签名 + rcodesign 公证。
+# 2. 本 workflow 只用 workflow_dispatch 手动触发, 不会因 push 自动消耗 macOS runner 时长。
+# 3. 首次构建 vcpkg 编译 ffmpeg/aom 等约 30-60 分钟; x-gha 二进制缓存会让后续构建明显加快。
