@@ -102,12 +102,21 @@ jobs:
             --dart-output ./flutter/lib/generated_bridge.dart \
             --c-output ./flutter/macos/Runner/bridge_generated.h
 
-      - name: Setup vcpkg (x64-osx deps)
+      - name: Setup vcpkg (manifest mode, pinned ${{ env.VCPKG_COMMIT_ID }})
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies (libvpx/libyuv/opus/aom/ffmpeg...)
+        env:
+          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
         run: |
-          git clone https://github.com/microsoft/vcpkg.git $HOME/vcpkg
-          git -C $HOME/vcpkg checkout ${{ env.VCPKG_COMMIT_ID }}
-          $HOME/vcpkg/bootstrap-vcpkg.sh
-          echo "VCPKG_ROOT=$HOME/vcpkg" >> $GITHUB_ENV
+          if ! $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"; echo "======"; cat "$_1"; echo "======"
+            done
+            exit 1
+          fi
 
       - name: Set macOS deployment target 10.14
         run: |
@@ -116,12 +125,15 @@ jobs:
 
       - name: Build rustdesk core (cargo, release)
         run: |
+          set -eo pipefail
           export PATH=$HOME/.cargo/bin:$PATH
           cargo build --release 2>&1 | tail -15
 
       - name: Build macOS app (flutter)
         working-directory: flutter
-        run: flutter build macos --release 2>&1 | tail -10
+        run: |
+          set -eo pipefail
+          flutter build macos --release 2>&1 | tail -10
 
       - name: Package DMG
         run: |
@@ -137,7 +149,7 @@ jobs:
 
       - name: Verify custom config in artifact
         run: |
-          set -eux
+          set -eux -o pipefail
           BIN="flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib"
           file "$BIN" | tee verify-intel.log
           strings "$BIN" | grep -m2 'route2.bottle05.com' | tee -a verify-intel.log
