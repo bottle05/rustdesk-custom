@@ -1,0 +1,69 @@
+# linux-x86_64-build.yml — RustDesk bottle05 定制版 Linux x86_64 构建
+# 配置注入双轨: 源码已内置则跳过 patch; 干净树走 apply 脚本
+name: Build Linux x86_64 client (bottle05)
+on:
+  workflow_dispatch:
+
+env:
+  VERSION: "1.5.5"
+
+jobs:
+  build-linux:
+    name: Linux x86_64 (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout source code (with submodules)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Inject & verify custom config (route2)
+        run: |
+          set -eux
+          if grep -q 'route2.bottle05.com' libs/hbb_common/src/config.rs; then
+            echo "custom config built-in -> skip patch"
+          elif [ -f apply-custom-config-1.5.5.sh ]; then
+            sh apply-custom-config-1.5.5.sh .
+          else
+            echo "::error::custom config neither built-in nor patch found"; exit 1
+          fi
+          grep -n 'route2.bottle05.com' libs/hbb_common/src/config.rs
+          grep -n 'Ji4jnDbpDnmJcMmkyCfRt86dhP8uUoqrgfFmxL8BT7I=' libs/hbb_common/src/config.rs
+          grep -n 'route2.bottle05.com:21114' src/common.rs
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            zip g++ gcc curl wget nasm yasm clang cmake make pkg-config \
+            libgtk-3-dev libxdo-dev libxfixes-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libpulse-dev \
+            libvpx-dev libyuv-dev libopus-dev libaom-dev libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build rustdesk (cargo release, system libs)
+        run: |
+          export PATH=$HOME/.cargo/bin:$PATH
+          cargo build --release --locked --features linux-pkg-config 2>&1 | tail -20
+
+      - name: Verify & collect artifacts
+        run: |
+          set -eux
+          B=target/release
+          file $B/rustdesk | tee verify-linux.log
+          strings $B/rustdesk | grep -m2 'route2.bottle05.com' | tee -a verify-linux.log
+          strings $B/rustdesk | grep -m1 'Ji4jnDbp' | tee -a verify-linux.log
+          mkdir -p dist
+          cp $B/rustdesk dist/rustdesk-${VERSION}-linux-x86_64
+          cp $B/service dist/rustdesk-service-${VERSION}-linux-x86_64 2>/dev/null || true
+          cp $B/naming dist/rustdesk-naming-${VERSION}-linux-x86_64 2>/dev/null || true
+          cp verify-linux.log dist/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-linux-x86_64-${{ env.VERSION }}
+          path: dist/

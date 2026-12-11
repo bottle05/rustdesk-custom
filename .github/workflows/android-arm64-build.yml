@@ -1,0 +1,100 @@
+# android-arm64-build.yml — RustDesk bottle05 定制版 Android arm64 构建
+# 流程对齐官方 flutter-build.yml android job: Flutter 3.24.5 + NDK + vcpkg + cargo-ndk + flutter apk
+name: Build Android arm64 client (bottle05)
+on:
+  workflow_dispatch:
+
+env:
+  VERSION: "1.5.5"
+  FLUTTER_VERSION: "3.24.5"
+  FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  NDK_VERSION: "27.0.12077973"
+
+jobs:
+  build-android:
+    name: Android arm64 (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout source code (with submodules)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Inject & verify custom config (route2)
+        run: |
+          set -eux
+          if grep -q 'route2.bottle05.com' libs/hbb_common/src/config.rs; then
+            echo "custom config built-in -> skip patch"
+          elif [ -f apply-custom-config-1.5.5.sh ]; then
+            sh apply-custom-config-1.5.5.sh .
+          else
+            echo "::error::custom config neither built-in nor patch found"; exit 1
+          fi
+          grep -n 'route2.bottle05.com' libs/hbb_common/src/config.rs
+          grep -n 'Ji4jnDbpDnmJcMmkyCfRt86dhP8uUoqrgfFmxL8BT7I=' libs/hbb_common/src/config.rs
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git $HOME/flutter
+          echo "$HOME/flutter/bin" >> $GITHUB_PATH
+          flutter config --no-analytics
+          flutter --version
+
+      - name: Install Rust toolchain (with rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+          components: rustfmt
+
+      - name: Generate flutter-rust-bridge files
+        run: |
+          cargo install flutter_rust_bridge_codegen --version ${FLUTTER_RUST_BRIDGE_VERSION} --features "uuid" --locked
+          cd flutter && flutter_rust_bridge_codegen generate && cd ..
+
+      - name: Setup vcpkg (android arm64 deps)
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git $HOME/vcpkg
+          git -C $HOME/vcpkg checkout ${VCPKG_COMMIT_ID}
+          $HOME/vcpkg/bootstrap-vcpkg.sh
+          export VCPKG_ROOT=$HOME/vcpkg
+          $VCPKG_ROOT/vcpkg install --triplet arm64-android 2>&1 | tail -5
+
+      - name: Install cargo-ndk & build librustdesk.so
+        run: |
+          cargo install cargo-ndk --version 3.1.2 --locked
+          export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}
+          export VCPKG_ROOT=$HOME/vcpkg
+          cd flutter
+          cargo ndk --platform 21 --target arm64-v8a build --release --features flutter 2>&1 | tail -10
+          cd ..
+          mkdir -p flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/liblibrustdesk.so flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+
+      - name: Build APK
+        run: |
+          cd flutter
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 --split-per-abi 2>&1 | tail -5
+
+      - name: Verify & collect artifacts
+        run: |
+          set -eux
+          APK=flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          unzip -l $APK | grep "lib/arm64-v8a" | tee verify-android.log
+          unzip -p $APK lib/arm64-v8a/librustdesk.so | strings | grep -m2 'route2.bottle05.com' | tee -a verify-android.log
+          unzip -p $APK lib/arm64-v8a/librustdesk.so | strings | grep -m1 'Ji4jnDbp' | tee -a verify-android.log
+          mkdir -p dist && cp $APK dist/app-release.apk && cp verify-android.log dist/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-android-arm64-${{ env.VERSION }}
+          path: dist/
