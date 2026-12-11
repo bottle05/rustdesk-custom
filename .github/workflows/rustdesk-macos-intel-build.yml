@@ -1,0 +1,140 @@
+# rustdesk-macos-intel-build.yml — RustDesk bottle05 定制版 macOS Intel (x86_64) 云构建
+# 配方对齐官方 flutter-build.yml x86_64-apple-darwin 矩阵:
+#   runner macos-26-intel / target x86_64-apple-darwin / vcpkg x64-osx
+#   Rust 1.81 (cidre 要求) / Flutter 3.24.5 (x86_64 不用 3.44: FlutterMacOS 需 macOS 10.15 但目标 10.14)
+#   x86_64 专属: dropdown enableFilter 补丁 + binding workaround + 关 swift-package-manager
+#   无定制引擎(x64 用 3.24 原生引擎)、无 screencapturekit、MACOSX_DEPLOYMENT_TARGET=10.14
+#   产物: rustdesk-1.5.5-x86_64.dmg (Intel Mac 专用)
+name: Build macOS Intel client (bottle05)
+on:
+  workflow_dispatch:
+    inputs:
+      upload-name:
+        description: "产物 artifact 名称后缀"
+        type: string
+        default: "bottle05"
+
+env:
+  VERSION: "1.5.5"
+  MAC_RUST_VERSION: "1.81"
+  FLUTTER_VERSION: "3.24.5"
+  FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
+  CARGO_EXPAND_VERSION: "1.0.95"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  MIN_MACOS_VERSION: "10.14"
+
+jobs:
+  build-macos-x86_64:
+    name: macOS Intel x86_64 (macos-26-intel)
+    runs-on: macos-26-intel
+    steps:
+      - name: Checkout source code (with submodules)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Inject & verify custom config (route2.bottle05.com)
+        run: |
+          set -eux
+          if grep -q 'route2.bottle05.com' libs/hbb_common/src/config.rs; then
+            echo "custom config built-in -> skip patch"
+          elif [ -f apply-custom-config-1.5.5.sh ]; then
+            sh apply-custom-config-1.5.5.sh .
+          else
+            echo "::error::custom config neither built-in nor patch found"; exit 1
+          fi
+          grep -n 'route2.bottle05.com' libs/hbb_common/src/config.rs
+          grep -n 'Ji4jnDbpDnmJcMmkyCfRt86dhP8uUoqrgfFmxL8BT7I=' libs/hbb_common/src/config.rs
+          grep -n 'route2.bottle05.com:21114' src/common.rs
+          grep -n 'locked = !isWeb' flutter/lib/desktop/pages/desktop_setting_page.dart
+
+      - name: Install prerequisites
+        run: |
+          brew install nasm cmake ninja create-dmg
+          git config --global --add safe.directory '*'
+
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git $HOME/flutter
+          echo "$HOME/flutter/bin" >> $GITHUB_PATH
+          flutter config --no-analytics --no-enable-swift-package-manager
+          flutter --version
+
+      - name: Patch flutter (dropdown enableFilter + binding workaround)
+        run: |
+          # x86_64 专属补丁1: dropdown 菜单 enableFilter (官方 .github/patches/ 自带)
+          cd $(dirname $(dirname $(which flutter)))
+          git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          # x86_64 专属补丁2: flutter issue #133533 binding workaround (官方同款)
+          cd "$(dirname "$(which flutter)")"
+          sed -i -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' ../packages/flutter/lib/src/scheduler/binding.dart
+          grep -n '_setFramesEnabledState(false);' ../packages/flutter/lib/src/scheduler/binding.dart || echo "workaround applied"
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain (stable ${{ env.MAC_RUST_VERSION }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: x86_64-apple-darwin
+          components: rustfmt
+
+      - name: Install flutter-rust-bridge codegen tools
+        run: |
+          cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
+          cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
+
+      - name: Generate flutter-rust-bridge files
+        run: |
+          cd flutter
+          flutter_rust_bridge_codegen generate
+          cd ..
+
+      - name: Setup vcpkg (x64-osx deps)
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git $HOME/vcpkg
+          git -C $HOME/vcpkg checkout ${{ env.VCPKG_COMMIT_ID }}
+          $HOME/vcpkg/bootstrap-vcpkg.sh
+          echo "VCPKG_ROOT=$HOME/vcpkg" >> $GITHUB_ENV
+
+      - name: Set macOS deployment target 10.14
+        run: |
+          sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
+          sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+
+      - name: Build rustdesk core (cargo, release)
+        run: |
+          export PATH=$HOME/.cargo/bin:$PATH
+          cargo build --release 2>&1 | tail -15
+
+      - name: Build macOS app (flutter)
+        working-directory: flutter
+        run: flutter build macos --release 2>&1 | tail -10
+
+      - name: Package DMG
+        run: |
+          set -eux
+          APP="flutter/build/macos/Build/Products/Release/RustDesk.app"
+          test -d "$APP"
+          create-dmg --volname "RustDesk ${VERSION}" --skip-jenkins \
+            rustdesk-${VERSION}-x86_64.dmg "$APP" || true
+          ls -la *.dmg
+
+      - name: Verify custom config in artifact
+        run: |
+          set -eux
+          BIN="flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib"
+          file "$BIN" | tee verify-intel.log
+          strings "$BIN" | grep -m2 'route2.bottle05.com' | tee -a verify-intel.log
+          strings "$BIN" | grep -m1 'Ji4jnDbp' | tee -a verify-intel.log
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-macos-x86_64-${{ env.VERSION }}
+          path: |
+            rustdesk-${{ env.VERSION }}-x86_64.dmg
+            verify-intel.log
