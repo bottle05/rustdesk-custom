@@ -95,10 +95,12 @@ jobs:
           cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
 
       - name: Generate flutter-rust-bridge files
+        # 官方 bridge.yml:122 口径: 显式参数形式（frb 1.80 无 generate 子命令）
         run: |
-          cd flutter
-          flutter_rust_bridge_codegen generate
-          cd ..
+          ~/.cargo/bin/flutter_rust_bridge_codegen \
+            --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
 
       - name: Setup vcpkg (x64-osx deps)
         run: |
