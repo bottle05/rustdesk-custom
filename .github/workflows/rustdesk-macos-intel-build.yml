@@ -63,8 +63,10 @@ jobs:
         run: |
           git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git $HOME/flutter
           echo "$HOME/flutter/bin" >> $GITHUB_PATH
-          flutter config --no-analytics --no-enable-swift-package-manager
-          flutter --version
+          # GITHUB_PATH 只对后续步骤生效，本步骤内用绝对路径
+          $HOME/flutter/bin/flutter config --no-analytics || true
+          $HOME/flutter/bin/flutter config --no-enable-swift-package-manager || true
+          $HOME/flutter/bin/flutter --version
 
       - name: Patch flutter (dropdown enableFilter + binding workaround)
         run: |
