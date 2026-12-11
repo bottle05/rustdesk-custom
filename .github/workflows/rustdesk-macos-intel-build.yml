@@ -155,8 +155,10 @@ jobs:
           set -eux -o pipefail
           BIN="flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/Frameworks/liblibrustdesk.dylib"
           file "$BIN" | tee verify-intel.log
-          strings "$BIN" | grep -m2 'route2.bottle05.com' | tee -a verify-intel.log
-          strings "$BIN" | grep -m1 'Ji4jnDbp' | tee -a verify-intel.log
+          # strings 先落盘再 grep（grep -m 提前关管道会 SIGPIPE 误杀 strings）
+          strings "$BIN" > /tmp/strings-dump.txt
+          grep -m2 'route2.bottle05.com' /tmp/strings-dump.txt | tee -a verify-intel.log
+          grep -m1 'Ji4jnDbp' /tmp/strings-dump.txt | tee -a verify-intel.log
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
