@@ -120,14 +120,17 @@ jobs:
 
       - name: Set macOS deployment target 10.14
         run: |
+          sed -i -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile
           sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
           sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+          echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> "$GITHUB_ENV"
 
       - name: Build rustdesk core (cargo, release)
+        # x86_64 官方矩阵口径: hwcodec,flutter,unix-file-copy-paste (无 screencapturekit, 该项仅 aarch64)
         run: |
           set -eo pipefail
           export PATH=$HOME/.cargo/bin:$PATH
-          cargo build --release 2>&1 | tail -15
+          MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS_VERSION}" cargo build --locked --features hwcodec,flutter,unix-file-copy-paste --release 2>&1 | tail -15
 
       - name: Build macOS app (flutter)
         working-directory: flutter
