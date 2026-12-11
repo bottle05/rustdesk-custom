@@ -50,8 +50,13 @@ jobs:
           grep -n 'locked = !isWeb' flutter/lib/desktop/pages/desktop_setting_page.dart
 
       - name: Install prerequisites
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install nasm cmake ninja create-dmg
+          # nasm/cmake/ninja 通常已预装; 逐个安装并容忍已装情况(禁 brew 自动更新防卡死)
+          for p in nasm cmake ninja; do command -v $p >/dev/null || brew install $p || true; done
+          command -v nasm && command -v cmake && command -v ninja
           git config --global --add safe.directory '*'
 
       - name: Install Flutter ${{ env.FLUTTER_VERSION }}
@@ -119,8 +124,11 @@ jobs:
           set -eux
           APP="flutter/build/macos/Build/Products/Release/RustDesk.app"
           test -d "$APP"
-          create-dmg --volname "RustDesk ${VERSION}" --skip-jenkins \
-            rustdesk-${VERSION}-x86_64.dmg "$APP" || true
+          # 系统自带 hdiutil 打 DMG（免 brew create-dmg，防安装卡死）
+          STAGING="dmg-staging"; rm -rf "$STAGING"; mkdir "$STAGING"
+          cp -R "$APP" "$STAGING/"
+          ln -s /Applications "$STAGING/Applications"
+          hdiutil create -volname "RustDesk ${VERSION}" -srcfolder "$STAGING" -ov -format UDZO rustdesk-${VERSION}-x86_64.dmg
           ls -la *.dmg
 
       - name: Verify custom config in artifact
